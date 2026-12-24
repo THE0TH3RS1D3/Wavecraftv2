@@ -1,0 +1,8 @@
+# Local build and tooling artifacts
+.build/
+.tools/
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+.DS_Store
