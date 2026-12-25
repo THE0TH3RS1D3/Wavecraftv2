@@ -1,4 +1,4 @@
-name: iOS Simulator Build
+name: iOS Unsigned IPA
 
 on:
   push:
@@ -9,10 +9,21 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build Wavecraft for iPhone Simulator
+  unsigned-ipa:
+    name: Build Unsigned IPA
     runs-on: macos-15
     timeout-minutes: 30
+
+    defaults:
+      run:
+        shell: bash
+
+    env:
+      PROJECT: Wavecraft.xcodeproj
+      SCHEME: Wavecraft
+      ARCHIVE_PATH: build/Wavecraft.xcarchive
+      PAYLOAD_DIR: build/ipa/Payload
+      IPA_PATH: build/Wavecraft-unsigned.ipa
 
     steps:
       - name: Check out repository
@@ -21,13 +32,52 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
-      - name: Build for iPhone Simulator
+      - name: Archive app without code signing
         run: |
-          xcodebuild \
-            -project Wavecraft.xcodeproj \
-            -scheme Wavecraft \
-            -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build/DerivedData \
+          set -euo pipefail
+          rm -rf "$ARCHIVE_PATH" build/ipa "$IPA_PATH"
+          xcodebuild archive \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE_PATH" \
             CODE_SIGNING_ALLOWED=NO \
-            build
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="$ARCHIVE_PATH/Products/Applications/Wavecraft.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "::error::Archived app not found at $APP_PATH."
+            exit 1
+          fi
+
+          mkdir -p "$PAYLOAD_DIR"
+          ditto "$APP_PATH" "$PAYLOAD_DIR/Wavecraft.app"
+
+          IPA_ABS_PATH="$PWD/$IPA_PATH"
+          PAYLOAD_PARENT="$(dirname "$PAYLOAD_DIR")"
+          (cd "$PAYLOAD_PARENT" && zip -qry "$IPA_ABS_PATH" Payload)
+
+          IPA_CONTENTS="$(unzip -Z1 "$IPA_PATH")"
+          for required in \
+            'Payload/Wavecraft.app/Info.plist' \
+            'Payload/Wavecraft.app/Wavecraft'; do
+            if ! grep -qx "$required" <<< "$IPA_CONTENTS"; then
+              echo "::error::IPA is missing $required."
+              exit 1
+            fi
+          done
+          ls -lh "$IPA_PATH"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wavecraft-unsigned-ipa
+          path: build/Wavecraft-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
